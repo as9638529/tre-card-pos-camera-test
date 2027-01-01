@@ -12,7 +12,7 @@ body {
   text-align: center;
   background: #f7f7f7;
 }
-h2 { margin-top: 55px; }
+h2 { margin-top: 45px; }
 #reader {
   width: 100%;
   max-width: 500px;
@@ -25,9 +25,10 @@ h2 { margin-top: 55px; }
   margin: 25px auto;
   max-width: 500px;
   font-size: 18px;
+  overflow-wrap: anywhere;
 }
 button {
-  padding: 16px 24px;
+  padding: 15px 24px;
   border: 0;
   border-radius: 10px;
   font-size: 18px;
@@ -37,81 +38,98 @@ button {
 #stop { background: #555; color: white; }
 </style>
 </head>
-
 <body>
+
 <h2>TRE CARD POS 掃描器</h2>
 <p>請對準商品 QR Code</p>
 
-<div id="status">準備連接 POS……</div>
+<div id="status">正在確認 POS 連線……</div>
 <div id="reader"></div>
 
 <button id="start" onclick="startScanner()">開始掃描</button>
 <button id="stop" onclick="stopScanner()">停止掃描</button>
 
 <script>
-const session = new URLSearchParams(location.search).get('session');
+const params = new URLSearchParams(location.search);
+const session = params.get('session') || '';
+const endpoint = params.get('endpoint') || '';
 
 let scanner = null;
 let sending = false;
-const sentCodes = new Set();
-
-const statusBox = document.getElementById('status');
+let lastCode = '';
+let lastSentAt = 0;
+let callbackCount = 0;
 
 function showStatus(message) {
-  statusBox.textContent = message;
+  document.getElementById('status').textContent = message;
 }
 
-function sendCode(code) {
-  code = String(code).trim();
+function sendCode(rawCode) {
+  const code = String(rawCode).trim();
+  const now = Date.now();
 
-  if (sending || sentCodes.has(code)) return;
+  if (!code || sending) return;
 
-  if (!window.opener || window.opener.closed) {
-    showStatus('POS 視窗已關閉，請從 POS 重新開啟掃描器。');
-    return;
-  }
+  // 防止相機連續辨識同一張 QR Code
+  if (code === lastCode && now - lastSentAt < 2500) return;
 
-  if (!session) {
-    showStatus('連線資訊遺失，請從 POS 重新開啟掃描器。');
+  if (!session || !endpoint) {
+    showStatus('連線資料不完整，請重新從電腦 POS 開啟連線 QR Code。');
     return;
   }
 
   sending = true;
 
-  try {
-    window.opener.postMessage({
-      type: 'TRE_CARD_SCAN',
-      session: session,
-      code: code
-    }, '*');
+  const callbackName = 'treScanCallback' + Date.now() + (++callbackCount);
+  const url = new URL(endpoint);
 
-    sentCodes.add(code);
-    showStatus('商品 ' + code + ' 已傳送至 POS');
-  } catch (error) {
-    showStatus('傳送失敗：' + error.message);
-  }
+  url.searchParams.set('api', 'scan');
+  url.searchParams.set('session', session);
+  url.searchParams.set('code', code);
+  url.searchParams.set('callback', callbackName);
 
-  setTimeout(() => {
+  const script = document.createElement('script');
+
+  window[callbackName] = function(result) {
+    if (result && (result.success === false || result.ok === false)) {
+      showStatus('傳送失敗：' + (result.message || code));
+    } else {
+      lastCode = code;
+      lastSentAt = Date.now();
+      showStatus('商品 ' + code + ' 已送到 POS');
+    }
+
     sending = false;
-  }, 800);
+    delete window[callbackName];
+    script.remove();
+  };
+
+  script.onerror = function() {
+    showStatus('傳送失敗，請確認網路後重試。');
+    sending = false;
+    delete window[callbackName];
+    script.remove();
+  };
+
+  script.src = url.toString();
+  document.body.appendChild(script);
 }
 
 async function startScanner() {
   try {
-    if (scanner) {
-      await stopScanner();
+    if (!session || !endpoint) {
+      showStatus('缺少連線資料，請重新掃描電腦 POS 的連線 QR Code。');
+      return;
     }
 
-    scanner = new Html5Qrcode('reader');
+    if (scanner) await stopScanner();
 
+    scanner = new Html5Qrcode('reader');
     showStatus('正在啟動相機……');
 
     await scanner.start(
       { facingMode: 'environment' },
-      {
-        fps: 10,
-        qrbox: { width: 250, height: 250 }
-      },
+      { fps: 10, qrbox: { width: 250, height: 250 } },
       decodedText => sendCode(decodedText),
       () => {}
     );
@@ -133,10 +151,10 @@ async function stopScanner() {
   showStatus('掃描已停止。');
 }
 
-if (!session) {
-  showStatus('請從 POS 主畫面開啟掃描器。');
+if (!session || !endpoint) {
+  showStatus('請先掃描電腦 POS 顯示的連線 QR Code。');
 } else {
-  showStatus('已準備連接 POS，請按開始掃描。');
+  showStatus('已取得 POS 連線資料，請按「開始掃描」。');
 }
 </script>
 </body>
