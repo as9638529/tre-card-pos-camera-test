@@ -1,0 +1,520 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRE CARD POS Camera Test</title>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.9/html5-qrcode.min.js"></script>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+  background: #f4f6f5;
+  color: #222;
+  font-family: Arial, sans-serif;
+}
+
+.container {
+  max-width: 560px;
+  margin: auto;
+}
+
+.header {
+  text-align: center;
+  padding: 18px 0;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 27px;
+}
+
+.header p {
+  font-size: 12px;
+  color: #888;
+}
+
+.badge {
+  display: inline-block;
+  background: #e0f3e8;
+  color: #16794b;
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.card {
+  background: white;
+  padding: 18px;
+  border-radius: 15px;
+  margin-bottom: 16px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.04);
+}
+
+button {
+  border: 0;
+  border-radius: 9px;
+  padding: 13px;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.primary {
+  background: #16794b;
+  color: white;
+  width: 100%;
+}
+
+.secondary {
+  background: #edf1ed;
+  color: #245c40;
+  width: 100%;
+}
+
+.danger {
+  background: #fff0f0;
+  color: #b42318;
+}
+
+button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+#reader {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  margin-top: 12px;
+}
+
+#reader video {
+  border-radius: 12px;
+}
+
+.status {
+  margin-top: 12px;
+  font-size: 14px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f2f4f3;
+  color: #555;
+}
+
+.status.success {
+  background: #e4f5eb;
+  color: #16794b;
+}
+
+.status.error {
+  background: #fff0f0;
+  color: #b42318;
+}
+
+input {
+  width: 100%;
+  padding: 14px;
+  margin: 10px 0;
+  border: 1px solid #ddd;
+  border-radius: 9px;
+  font-size: 17px;
+}
+
+.price {
+  color: #16794b;
+  font-weight: bold;
+  font-size: 19px;
+}
+
+.cart-item {
+  border-bottom: 1px solid #eee;
+  padding: 14px 0;
+}
+
+.cart-codes {
+  font-size: 11px;
+  color: #888;
+  margin-top: 5px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 20px;
+  font-weight: bold;
+}
+
+.total-price {
+  color: #16794b;
+  font-size: 29px;
+}
+
+.small {
+  font-size: 12px;
+  color: #888;
+}
+
+.footer {
+  text-align: center;
+  color: #999;
+  font-size: 11px;
+  padding: 16px;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+  <header class="header">
+    <h1>TRE CARD POS</h1>
+    <p>QR SCANNER TEST SYSTEM</p>
+    <span class="badge">測試版本｜不會產生真實交易</span>
+  </header>
+
+  <section class="card">
+    <h3>商品 QR Code 掃描</h3>
+    <p class="small">
+      按一次啟動相機，即可連續掃描不同商品。
+    </p>
+
+    <button class="primary" id="startBtn" onclick="startCamera()">
+      啟動相機
+    </button>
+
+    <button class="secondary" id="stopBtn"
+      onclick="stopCamera()" disabled>
+      停止掃描
+    </button>
+
+    <div id="reader"></div>
+
+    <div id="status" class="status">
+      尚未啟動相機
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>手動輸入測試</h3>
+    <form id="manualForm">
+      <input
+        id="manualCode"
+        placeholder="例如 TC-000001"
+        autocomplete="off"
+      >
+      <button class="secondary" type="submit">
+        手動加入商品
+      </button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between">
+      <h3>購物車</h3>
+      <span id="itemCount" class="small">0 張</span>
+    </div>
+
+    <div id="cart">
+      <p class="small">尚未加入商品</p>
+    </div>
+
+    <div class="total">
+      <span>總金額</span>
+      <span class="total-price" id="total">$0</span>
+    </div>
+
+    <button class="secondary"
+      style="margin-top:18px"
+      onclick="clearCart()">
+      清空購物車
+    </button>
+
+    <button disabled
+      style="width:100%;margin-top:10px;background:#ddd;color:#777">
+      測試版尚未連接正式結帳
+    </button>
+  </section>
+
+  <div class="footer">
+    TRE CARD POS CAMERA TEST<br>
+    測試商品為虛構資料，不會寫入正式資料庫。
+  </div>
+
+</div>
+
+<script>
+// 五張虛構測試商品
+const products = {
+  "TC-000001": {
+    code: "TC-000001",
+    sku: "SKU-0001",
+    actress: "測試女優A",
+    name: "一般卡01",
+    price: 300
+  },
+  "TC-000002": {
+    code: "TC-000002",
+    sku: "SKU-0002",
+    actress: "測試女優A",
+    name: "特典卡01",
+    price: 500
+  },
+  "TC-000003": {
+    code: "TC-000003",
+    sku: "SKU-0003",
+    actress: "測試女優B",
+    name: "一般卡01",
+    price: 100
+  },
+  "TC-000004": {
+    code: "TC-000004",
+    sku: "SKU-0004",
+    actress: "測試女優B",
+    name: "一般卡02",
+    price: 100
+  },
+  "TC-000005": {
+    code: "TC-000005",
+    sku: "SKU-0005",
+    actress: "測試女優C",
+    name: "簽名卡01",
+    price: 200
+  }
+};
+
+let cartItems = [];
+let scanner = null;
+const duplicateWarnings = new Set();
+
+const statusBox = document.getElementById("status");
+
+function setStatus(message, type = "") {
+  statusBox.textContent = message;
+  statusBox.className = "status " + type;
+}
+
+function addProduct(code) {
+  code = String(code || "").trim().toUpperCase();
+
+  if (!code) return;
+
+  const product = products[code];
+
+  if (!product) {
+    setStatus("找不到測試商品：" + code, "error");
+    return;
+  }
+
+  if (cartItems.some(item => item.code === code)) {
+    if (!duplicateWarnings.has(code)) {
+      setStatus("這張卡已經加入購物車，不可重複加入。", "error");
+      duplicateWarnings.add(code);
+    }
+    return;
+  }
+
+  cartItems.push({...product});
+
+  setStatus(
+    "成功加入：" + product.actress + " " + product.name,
+    "success"
+  );
+
+  renderCart();
+}
+
+function renderCart() {
+  const cart = document.getElementById("cart");
+  cart.replaceChildren();
+
+  if (!cartItems.length) {
+    const empty = document.createElement("p");
+    empty.className = "small";
+    empty.textContent = "尚未加入商品";
+    cart.appendChild(empty);
+  }
+
+  const groups = {};
+
+  cartItems.forEach(item => {
+    const key = item.sku + "|" + item.price;
+
+    if (!groups[key]) {
+      groups[key] = {
+        name: item.actress + " " + item.name,
+        price: item.price,
+        items: []
+      };
+    }
+
+    groups[key].items.push(item);
+  });
+
+  Object.entries(groups).forEach(([key, group]) => {
+    const row = document.createElement("div");
+    row.className = "cart-item";
+
+    const title = document.createElement("strong");
+    title.textContent = group.name;
+
+    const qty = document.createElement("p");
+    qty.className = "small";
+    qty.textContent =
+      "數量：" + group.items.length +
+      "｜單價：$" + group.price;
+
+    const subtotal = document.createElement("div");
+    subtotal.className = "price";
+    subtotal.textContent =
+      "小計：$" +
+      (group.items.length * group.price).toLocaleString();
+
+    const codes = document.createElement("div");
+    codes.className = "cart-codes";
+    codes.textContent = group.items
+      .map(item => item.code)
+      .join("、");
+
+    const remove = document.createElement("button");
+    remove.className = "danger";
+    remove.style.marginTop = "8px";
+    remove.textContent = "移除這款商品";
+
+    remove.onclick = () => {
+      const removedCodes = group.items.map(item => item.code);
+
+      cartItems = cartItems.filter(
+        item => !removedCodes.includes(item.code)
+      );
+
+      removedCodes.forEach(code => duplicateWarnings.delete(code));
+
+      renderCart();
+      setStatus("已移除商品");
+    };
+
+    row.append(title, qty, subtotal, codes, remove);
+    cart.appendChild(row);
+  });
+
+  const total = cartItems.reduce(
+    (sum, item) => sum + item.price, 0
+  );
+
+  document.getElementById("total").textContent =
+    "$" + total.toLocaleString();
+
+  document.getElementById("itemCount").textContent =
+    cartItems.length + " 張";
+}
+
+async function startCamera() {
+  if (!window.isSecureContext ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia) {
+    setStatus("需要 HTTPS 網址及瀏覽器相機支援。", "error");
+    return;
+  }
+
+  if (typeof Html5Qrcode === "undefined") {
+    setStatus("掃描程式載入失敗，請重新整理網頁。", "error");
+    return;
+  }
+
+  if (scanner) return;
+
+  document.getElementById("startBtn").disabled = true;
+  setStatus("正在啟動相機，請允許使用相機...");
+
+  scanner = new Html5Qrcode("reader");
+
+  try {
+    await scanner.start(
+      { facingMode: "environment" },
+      {
+        fps: 10,
+        qrbox: { width: 240, height: 240 },
+        aspectRatio: 1
+      },
+      (decodedText) => {
+        addProduct(decodedText);
+      },
+      () => {}
+    );
+
+    document.getElementById("stopBtn").disabled = false;
+    setStatus("相機已啟動，可以連續掃描商品。", "success");
+
+  } catch (error) {
+    setStatus(
+      "相機無法啟動：" + error,
+      "error"
+    );
+
+    try {
+      if (scanner) await scanner.clear();
+    } catch (e) {}
+
+    scanner = null;
+  }
+
+  document.getElementById("startBtn").disabled = false;
+}
+
+async function stopCamera() {
+  if (!scanner) return;
+
+  document.getElementById("stopBtn").disabled = true;
+
+  try {
+    await scanner.stop();
+    await scanner.clear();
+  } catch (error) {
+    console.log(error);
+  }
+
+  scanner = null;
+  document.getElementById("startBtn").disabled = false;
+
+  setStatus("已停止相機。");
+}
+
+function clearCart() {
+  if (!cartItems.length) return;
+
+  if (!confirm("確定清空測試購物車？")) return;
+
+  cartItems = [];
+  duplicateWarnings.clear();
+
+  renderCart();
+  setStatus("購物車已清空。");
+}
+
+document.getElementById("manualForm")
+  .addEventListener("submit", function(event) {
+    event.preventDefault();
+
+    const input = document.getElementById("manualCode");
+    addProduct(input.value);
+    input.value = "";
+    input.focus();
+  });
+
+renderCart();
+</script>
+
+</body>
+</html>
