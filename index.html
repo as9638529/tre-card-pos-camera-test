@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>TRE CARD POS 手機掃描</title>
+  <title>TRE CARD POS 連續掃描</title>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
     * { box-sizing: border-box; }
@@ -15,22 +15,26 @@
     #status { margin-top: 12px; padding: 10px; border-radius: 8px; background: #edf1f4; font-size: 14px; min-height: 44px; }
     #status.ok { background: #eaf5ed; color: #225b37; font-weight: 600; }
     #status.err { background: #fff0f0; color: #a52f2f; font-weight: 600; }
+    .tip { margin-top: 8px; font-size: 12px; color: #64748b; }
     button { width: 100%; min-height: 48px; margin-top: 10px; border: 0; border-radius: 10px; background: #236b43; color: #fff; font-size: 16px; font-weight: 700; cursor: pointer; }
     button.secondary { background: #e9eef2; color: #253541; }
   </style>
 </head>
 <body>
   <main>
-    <h1>TRE CARD POS 相機掃描</h1>
+    <h1>TRE CARD POS 連續掃描</h1>
     <div class="card">
       <div id="reader"></div>
       <div id="status">準備啟動相機...</div>
-      <button type="button" onclick="returnToPos()">返回 POS 畫面</button>
+      <div class="tip">同一張商品 3 秒內不重複掃描；換別張卡可立即連續掃描。</div>
       <button type="button" class="secondary" onclick="startCamera()">重新啟動相機</button>
+      <button type="button" onclick="returnToPos()">切回 POS 查看／結帳</button>
     </div>
   </main>
 
   <script>
+    const SAME_CODE_COOLDOWN_MS = 3000;
+
     const params = new URLSearchParams(location.search);
     const sessionId = params.get('session') || '';
     const endpoint = params.get('endpoint') || '';
@@ -72,7 +76,7 @@
         done = true;
         cleanup();
         if (res && res.success) {
-          showStatus('已送達 POS：' + code, 'ok');
+          showStatus('已送達 POS：' + code + '（可繼續掃下一張）', 'ok');
         } else {
           showStatus('傳送失敗：' + ((res && res.message) || '請重試'), 'err');
         }
@@ -97,8 +101,10 @@
 
     function onScanSuccess(decodedText) {
       const code = String(decodedText || '').trim();
+      if (!code || sending) return;
       const now = Date.now();
-      if (!code || (code === lastCode && now - lastTime < 2000)) return;
+      // 只有同一張商品才停 3 秒；換別張立刻掃
+      if (code === lastCode && now - lastTime < SAME_CODE_COOLDOWN_MS) return;
       lastCode = code;
       lastTime = now;
       showStatus('讀取到：' + code + '，傳送中...', '');
@@ -107,7 +113,7 @@
 
     async function startCamera() {
       if (!sessionId || !endpoint) {
-        showStatus('缺少連線參數，請從 POS 頁按「開啟手機掃描」進入。', 'err');
+        showStatus('缺少連線參數，請從 POS 頁按「開啟連續掃描頁」進入。', 'err');
         return;
       }
       if (typeof Html5Qrcode === 'undefined') {
@@ -119,11 +125,11 @@
         try { await qrScanner.stop(); } catch (e) {}
         await qrScanner.start(
           { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 250, height: 250 } },
+          { fps: 12, qrbox: { width: 250, height: 250 } },
           onScanSuccess,
           function () {}
         );
-        showStatus('相機已啟動，請對準 QR Code', 'ok');
+        showStatus('連續掃描已啟動，請對準 QR Code', 'ok');
       } catch (err) {
         showStatus('相機啟動失敗：' + (err && err.message ? err.message : String(err)), 'err');
       }
