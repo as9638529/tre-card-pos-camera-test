@@ -4,8 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#263746">
-
-  <title>TRE CARD POS｜相機掃描</title>
+  <title>TRE CARD POS｜手機掃描</title>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
@@ -35,12 +34,12 @@
     .sub {
       color: #697680;
       font-size: 14px;
-      line-height: 1.55;
+      line-height: 1.6;
       margin-bottom: 16px;
     }
 
     .card {
-      background: #fff;
+      background: white;
       border: 1px solid #e1e6ea;
       border-radius: 16px;
       padding: 15px;
@@ -60,7 +59,7 @@
       background: #edf1f4;
       min-height: 48px;
       font-size: 14px;
-      line-height: 1.5;
+      line-height: 1.6;
       overflow-wrap: anywhere;
     }
 
@@ -77,7 +76,7 @@
     .tip {
       color: #687680;
       font-size: 12px;
-      line-height: 1.6;
+      line-height: 1.7;
       margin-top: 12px;
     }
 
@@ -88,7 +87,7 @@
       border: 0;
       border-radius: 10px;
       background: #3f5f78;
-      color: #fff;
+      color: white;
       font-size: 15px;
       font-weight: 700;
     }
@@ -107,7 +106,7 @@
 
     <div class="sub">
       將商品 QR Code 放入掃描框。
-      成功後會自動傳送至已開啟的 POS 購物車。
+      掃描成功後會自動傳送至 POS 購物車。
     </div>
 
     <div class="card">
@@ -115,11 +114,10 @@
       <div id="reader"></div>
 
       <div id="status">
-        正在準備相機…
+        正在準備相機……
       </div>
 
       <button
-        id="restartBtn"
         class="secondary"
         type="button"
         onclick="restartCamera()"
@@ -129,14 +127,19 @@
 
       <div class="tip">
         請允許瀏覽器使用相機。
-        請從 HTTPS 的 GitHub Pages 網址開啟本頁，
-        並由 POS 頁面的「開啟手機掃描」按鈕進入。
+        請從 POS 畫面按「開啟手機掃描」進入本頁，
+        不要直接輸入掃描網址。
       </div>
 
     </div>
+
   </main>
 
   <script>
+    // =====================================
+    // 1. 接收 POS 傳過來的連線資料
+    // =====================================
+
     const params = new URLSearchParams(location.search);
 
     const sessionId = params.get('session') || '';
@@ -144,26 +147,36 @@
 
     let qrScanner = null;
     let cameraRunning = false;
-    let sending = false;
 
-    let lastCode = '';
-    let clearLastCodeTimer = null;
+    // 傳送佇列，避免連續掃描時漏掉商品
+    const scanQueue = [];
+
+    let sending = false;
     let callbackCounter = 0;
+
+    // 防止同一個 QR Code 因相機連續辨識而重複加入
+    let lastCode = '';
+    let lastScanTime = 0;
 
     const statusEl = document.getElementById('status');
 
-    function status(message, type) {
+
+    function showStatus(message, type) {
       statusEl.textContent = message;
       statusEl.className = type || '';
     }
 
-    /**
-     * 檢查 POS 傳來的連線資訊。
-     */
-    function validSetup() {
+
+    // =====================================
+    // 2. 檢查連線資料
+    // =====================================
+
+    function validateSetup() {
+
       if (!/^[A-Za-z0-9_-]{20,80}$/.test(sessionId)) {
-        status(
-          '連線資訊不完整。請回到 POS，重新按「開啟手機掃描」。',
+
+        showStatus(
+          '連線識別碼無效，請回到 POS 重新開啟掃描頁。',
           'err'
         );
 
@@ -171,18 +184,26 @@
       }
 
       try {
+
         const url = new URL(endpoint);
+
+        const validHost =
+          /(^|\.)script\.google\.com$|(^|\.)script\.googleusercontent\.com$/.test(
+            url.hostname
+          );
 
         if (
           url.protocol !== 'https:' ||
-          !/(^|\.)script\.google\.com$|(^|\.)script\.googleusercontent\.com$/.test(url.hostname)
+          !validHost ||
+          !url.pathname.endsWith('/exec')
         ) {
-          throw new Error('invalid');
+          throw new Error('網址不正確');
         }
 
       } catch (e) {
-        status(
-          'POS 連線網址無效。請回到 POS 重新開啟掃描頁。',
+
+        showStatus(
+          'POS 連線網址無效，請重新從 POS 開啟掃描。',
           'err'
         );
 
@@ -192,36 +213,91 @@
       return true;
     }
 
-    /**
-     * 透過 JSONP 傳送商品編號到 Google Apps Script。
-     */
-    function sendToPos(code) {
-      const now = Date.now();
 
-      if (sending || code === lastCode) {
+    // =====================================
+    // 3. 掃描成功後加入傳送佇列
+    // =====================================
+
+    function onScanSuccess(decodedText) {
+
+      const code = String(decodedText || '').trim();
+
+      if (!code) {
         return;
       }
 
-      sending = true;
+      const now = Date.now();
 
-      status(
-        '讀取成功，正在傳送商品：' + code,
+      // 同一 QR Code 在短時間內連續辨識，只算一次。
+      // 再次拿起同款商品掃描，仍可以增加數量。
+      if (
+        code === lastCode &&
+        now - lastScanTime < 1100
+      ) {
+        return;
+      }
+
+      lastCode = code;
+      lastScanTime = now;
+
+      scanQueue.push(code);
+
+      showStatus(
+        '已讀取商品：' + code + '，正在傳送至 POS……',
         ''
       );
 
+      processQueue();
+    }
+
+
+    // =====================================
+    // 4. 依序傳送商品到 Apps Script
+    // =====================================
+
+    function processQueue() {
+
+      if (sending || scanQueue.length === 0) {
+        return;
+      }
+
+      const code = scanQueue.shift();
+
+      sendToPos(code);
+    }
+
+
+    function sendToPos(code) {
+
+      sending = true;
+
+      callbackCounter++;
+
       const callbackName =
-        'TRE_SCAN_CALLBACK_' + (++callbackCounter) + '_' + now;
+        'TREPOS_CALLBACK_' +
+        callbackCounter +
+        '_' +
+        Date.now();
 
       const script = document.createElement('script');
 
-      let finished = false;
+      let completed = false;
 
-      const cleanup = function() {
-        if (finished) {
+      let timeoutId = null;
+
+
+      function cleanup() {
+
+        if (completed) {
           return;
         }
 
-        finished = true;
+        completed = true;
+
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
+
         sending = false;
 
         if (script.parentNode) {
@@ -233,114 +309,116 @@
         } catch (e) {
           window[callbackName] = undefined;
         }
-      };
+      }
 
-      const timeout = window.setTimeout(function() {
-        cleanup();
 
-        status(
-          '傳送逾時，請確認 POS 網頁仍開啟，再重新掃描。',
-          'err'
-        );
-      }, 10000);
+      // ===================================
+      // Apps Script 回覆成功
+      // ===================================
 
       window[callbackName] = function(result) {
-        window.clearTimeout(timeout);
+
+        if (completed) {
+          return;
+        }
 
         cleanup();
 
         if (result && result.success) {
-          status(
-            '✅ 已送到 POS：' + code +
-            '。商品會自動加入購物車。',
+
+          showStatus(
+            '✅ 商品 ' + code +
+            ' 已送到 POS！請查看購物車。',
             'ok'
           );
 
         } else {
-          status(
-            '傳送失敗：' +
+
+          showStatus(
+            '商品傳送失敗：' +
             (
               result && result.message
                 ? result.message
-                : '請再掃一次'
+                : '請重新掃描'
             ),
             'err'
           );
         }
+
+        // 繼續傳送下一個掃描商品
+        processQueue();
       };
 
-      script.onerror = function() {
-        window.clearTimeout(timeout);
+
+      // ===================================
+      // 傳送逾時
+      // ===================================
+
+      timeoutId = setTimeout(function() {
 
         cleanup();
 
-        status(
-          '無法連接 POS，請檢查網路或重新開啟掃描頁。',
+        showStatus(
+          '傳送逾時：' + code +
+          '。請確認 POS 仍然開啟，再重新掃描。',
           'err'
         );
+
+        processQueue();
+
+      }, 12000);
+
+
+      // ===================================
+      // 建立 JSONP 請求
+      // ===================================
+
+      const url = new URL(endpoint);
+
+      url.searchParams.set('api', 'scan');
+      url.searchParams.set('session', sessionId);
+      url.searchParams.set('code', code);
+      url.searchParams.set('callback', callbackName);
+      url.searchParams.set('_', Date.now());
+
+
+      script.onerror = function() {
+
+        if (completed) {
+          return;
+        }
+
+        cleanup();
+
+        showStatus(
+          '無法連接 Google POS，請確認網路及 Apps Script 部署。',
+          'err'
+        );
+
+        processQueue();
       };
 
-      const query =
-        '?api=scan' +
-        '&session=' + encodeURIComponent(sessionId) +
-        '&code=' + encodeURIComponent(code) +
-        '&callback=' + encodeURIComponent(callbackName) +
-        '&_=' + now;
 
-      script.src = endpoint + query;
+      script.src = url.toString();
 
       document.body.appendChild(script);
     }
 
-    /**
-     * QR Code 掃描成功。
-     */
-    function onScanSuccess(decodedText) {
-      const code = String(decodedText || '').trim();
 
-      if (!code) {
-        return;
-      }
+    // =====================================
+    // 5. 啟動相機
+    // =====================================
 
-      if (clearLastCodeTimer) {
-        window.clearTimeout(clearLastCodeTimer);
-        clearLastCodeTimer = null;
-      }
-
-      if (code === lastCode) {
-        return;
-      }
-
-      lastCode = code;
-
-      sendToPos(code);
-    }
-
-    /**
-     * QR Code 離開鏡頭後重新允許掃描相同商品。
-     */
-    function onScanFailure() {
-      if (clearLastCodeTimer) {
-        window.clearTimeout(clearLastCodeTimer);
-      }
-
-      clearLastCodeTimer = window.setTimeout(function() {
-        lastCode = '';
-        clearLastCodeTimer = null;
-      }, 1200);
-    }
-
-    /**
-     * 啟動手機相機。
-     */
     async function startCamera() {
-      if (!validSetup()) {
+
+      if (!validateSetup()) {
         return;
       }
 
       if (typeof Html5Qrcode === 'undefined') {
-        status(
-          '掃描元件載入失敗，請確認網路後重新整理。',
+
+        showStatus(
+          '掃描元件載入失敗，請檢查網路後重新整理。',
           'err'
         );
 
@@ -348,33 +426,36 @@
       }
 
       try {
+
         if (!qrScanner) {
           qrScanner = new Html5Qrcode('reader');
         }
 
         if (cameraRunning) {
-          try {
-            await qrScanner.stop();
-          } catch (e) {}
+
+          await qrScanner.stop();
 
           cameraRunning = false;
         }
 
-        status(
-          '正在啟動相機，請允許相機權限…',
+        showStatus(
+          '正在啟動手機相機……',
           ''
         );
 
         await qrScanner.start(
+
           {
             facingMode: 'environment'
           },
+
           {
             fps: 10,
 
-            qrbox: function(viewfinderWidth, viewfinderHeight) {
+            qrbox: function(width, height) {
+
               const size = Math.floor(
-                Math.min(viewfinderWidth, viewfinderHeight) * 0.72
+                Math.min(width, height) * 0.72
               );
 
               return {
@@ -383,40 +464,49 @@
               };
             },
 
-            aspectRatio: 1.0
+            aspectRatio: 1
           },
+
           onScanSuccess,
-          onScanFailure
+
+          function() {
+            // 未辨識到 QR Code 時不執行任何操作。
+          }
         );
 
         cameraRunning = true;
 
-        status(
+        showStatus(
           '相機已啟動，請對準商品 QR Code。',
           'ok'
         );
 
       } catch (err) {
+
         cameraRunning = false;
 
-        status(
+        showStatus(
           '相機啟動失敗：' +
           (
             err && err.message
               ? err.message
               : String(err)
           ) +
-          '。請確認瀏覽器相機權限。',
+          '。請確認相機權限。',
           'err'
         );
       }
     }
 
-    /**
-     * 重新啟動相機。
-     */
+
+    // =====================================
+    // 6. 重新啟動相機
+    // =====================================
+
     async function restartCamera() {
+
       if (qrScanner && cameraRunning) {
+
         try {
           await qrScanner.stop();
         } catch (e) {}
@@ -427,7 +517,14 @@
       startCamera();
     }
 
+
+    // =====================================
+    // 7. 開始執行
+    // =====================================
+
     startCamera();
+
   </script>
+
 </body>
 </html>
