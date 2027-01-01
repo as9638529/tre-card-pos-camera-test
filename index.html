@@ -1,60 +1,58 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TRE CARD POS 掃描器</title>
-  <script src="https://unpkg.com/html5-qrcode"></script>
-  <style>
-    body {
-      font-family: Arial, sans-serif;
-      padding: 20px;
-      text-align: center;
-      background: #f7f7f7;
-    }
-    h2 { margin-bottom: 8px; }
-    #reader {
-      width: 100%;
-      max-width: 420px;
-      margin: 20px auto;
-    }
-    #status {
-      padding: 14px;
-      border-radius: 10px;
-      background: #eee;
-      margin: 15px auto;
-      max-width: 420px;
-      overflow-wrap: anywhere;
-    }
-    button {
-      padding: 13px 22px;
-      border: 0;
-      border-radius: 8px;
-      font-size: 16px;
-      margin: 6px;
-    }
-    #start { background: #176b45; color: white; }
-    #stop { background: #555; color: white; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRE CARD POS 掃描器</title>
+<script src="https://unpkg.com/html5-qrcode"></script>
+<style>
+body {
+  font-family: Arial, sans-serif;
+  padding: 20px;
+  text-align: center;
+  background: #f7f7f7;
+}
+h2 { margin-top: 55px; }
+#reader {
+  width: 100%;
+  max-width: 500px;
+  margin: 25px auto;
+}
+#status {
+  padding: 18px;
+  border-radius: 10px;
+  background: #eee;
+  margin: 25px auto;
+  max-width: 500px;
+  font-size: 18px;
+}
+button {
+  padding: 16px 24px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 18px;
+  margin: 8px;
+}
+#start { background: #176b45; color: white; }
+#stop { background: #555; color: white; }
+</style>
 </head>
+
 <body>
-  <h2>TRE CARD POS 掃描器</h2>
-  <p>請對準商品 QR Code</p>
+<h2>TRE CARD POS 掃描器</h2>
+<p>請對準商品 QR Code</p>
 
-  <div id="status">正在準備掃描器……</div>
-  <div id="reader"></div>
+<div id="status">準備連接 POS……</div>
+<div id="reader"></div>
 
-  <button id="start" onclick="startScanner()">開始掃描</button>
-  <button id="stop" onclick="stopScanner()">停止掃描</button>
+<button id="start" onclick="startScanner()">開始掃描</button>
+<button id="stop" onclick="stopScanner()">停止掃描</button>
 
 <script>
-const params = new URLSearchParams(location.search);
-const session = params.get('session') || '';
-const endpoint = params.get('endpoint') || '';
+const session = new URLSearchParams(location.search).get('session');
 
 let scanner = null;
 let sending = false;
-let counter = 0;
 const sentCodes = new Set();
 
 const statusBox = document.getElementById('status');
@@ -64,41 +62,38 @@ function showStatus(message) {
 }
 
 function sendCode(code) {
+  code = String(code).trim();
+
   if (sending || sentCodes.has(code)) return;
 
-  if (!session || !endpoint) {
-    showStatus('連線資料不完整，請從 POS 頁面重新開啟掃描器。');
+  if (!window.opener || window.opener.closed) {
+    showStatus('POS 視窗已關閉，請從 POS 重新開啟掃描器。');
+    return;
+  }
+
+  if (!session) {
+    showStatus('連線資訊遺失，請從 POS 重新開啟掃描器。');
     return;
   }
 
   sending = true;
-  const callback = 'treScanCallback' + (++counter);
-  const url = new URL(endpoint);
 
-  url.searchParams.set('api', 'scan');
-  url.searchParams.set('session', session);
-  url.searchParams.set('code', code);
-  url.searchParams.set('callback', callback);
+  try {
+    window.opener.postMessage({
+      type: 'TRE_CARD_SCAN',
+      session: session,
+      code: code
+    }, '*');
 
-  const script = document.createElement('script');
-
-  window[callback] = function(result) {
     sentCodes.add(code);
-    showStatus('商品 ' + code + ' 已送到 POS');
-    sending = false;
-    delete window[callback];
-    script.remove();
-  };
+    showStatus('商品 ' + code + ' 已傳送至 POS');
+  } catch (error) {
+    showStatus('傳送失敗：' + error.message);
+  }
 
-  script.onerror = function() {
-    showStatus('傳送失敗，請確認網路後重新掃描。');
+  setTimeout(() => {
     sending = false;
-    delete window[callback];
-    script.remove();
-  };
-
-  script.src = url.toString();
-  document.body.appendChild(script);
+  }, 800);
 }
 
 async function startScanner() {
@@ -108,16 +103,21 @@ async function startScanner() {
     }
 
     scanner = new Html5Qrcode('reader');
+
     showStatus('正在啟動相機……');
 
     await scanner.start(
       { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 250, height: 250 } },
-      decodedText => sendCode(decodedText.trim()),
+      {
+        fps: 10,
+        qrbox: { width: 250, height: 250 }
+      },
+      decodedText => sendCode(decodedText),
       () => {}
     );
 
     showStatus('相機已啟動，請掃描商品 QR Code。');
+
   } catch (error) {
     showStatus('相機啟動失敗：' + error);
   }
@@ -128,14 +128,15 @@ async function stopScanner() {
     await scanner.stop();
     await scanner.clear();
   }
+
   scanner = null;
   showStatus('掃描已停止。');
 }
 
-if (!session || !endpoint) {
-  showStatus('缺少 POS 連線資料，請從 POS 頁面開啟掃描器。');
+if (!session) {
+  showStatus('請從 POS 主畫面開啟掃描器。');
 } else {
-  showStatus('已連接 POS，請按「開始掃描」。');
+  showStatus('已準備連接 POS，請按開始掃描。');
 }
 </script>
 </body>
